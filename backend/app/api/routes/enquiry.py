@@ -77,7 +77,7 @@ async def push_pipeline(
         data = oResult
     ).send()
 
-@router.post("/{{id}}/collect_pan", 
+@router.post("/{id}/collect_pan", 
     response_model = SendResponse, 
     name = "enquiry:push-pipeline")
 async def push_pipeline(

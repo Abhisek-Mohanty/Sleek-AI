@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
+import axios from "axios";
 import {
   Shield,
   ShieldCheck,
@@ -99,9 +100,25 @@ export function PanConsentPortal() {
     consentBureau &&
     consentDelivery;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isFormValid) return;
+
+    const id = queryId || linkedEnquiry?.id || "{{id}}";
+    try {
+      const payload:any = {
+        "pan":panNumber,
+        "consentBureau":consentBureau,
+        "consentDelivery":consentDelivery
+      }
+      const response = await axios.post(`http://localhost:8000/enquiry/${id}/collect_pan`, payload,{
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+    } catch (error) {
+      console.error(error);
+    }
 
     setFlowState("verifying");
     const refCode = `SLK-REP-${Math.floor(100000 + Math.random() * 900000)}`;

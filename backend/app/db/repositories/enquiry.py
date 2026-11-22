@@ -145,7 +145,7 @@ class EnquiryRepository(BaseRepository):
                                                                 "panNumber": pan,
                                                                 "firstName": oEnquiry.firstName,
                                                                 "lastName": oEnquiry.lastName,
-                                                                "fullName": oEnquiry.fullName,
+                                                                "fullName": oEnquiry.firstName + " "+ oEnquiry.lastName,
                                                                 "fatherName": "Sample Father",
                                                                 "category": "INDIVIDUAL"
                                                             })
