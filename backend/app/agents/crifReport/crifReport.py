@@ -2,7 +2,7 @@
 from phi.agent import Agent
 from phi.model.google import Gemini
 from pydantic import BaseModel, Field
-from typing import Literal, Optional
+from typing import Literal, Optional, List
 from datetime import datetime
 
 from app.core.config import GEMINI_API_KEY, GEMINI_MODEL
@@ -11,92 +11,265 @@ import os
 os.environ["GOOGLE_API_KEY"] = GEMINI_API_KEY
 
 
-class CrifDummyReportResult(BaseModel):
-    generation_status: Literal["READY", "HUMAN_REVIEW"]
-    panNumber: Optional[str] = None
-    fullName: Optional[str] = None
-    firstName: Optional[str] = None
-    lastName: Optional[str] = None
-    middleName: Optional[str] = None
-    fatherName: Optional[str] = None
+# -----------------------------------------
+# 1. Customer Information
+# -----------------------------------------
 
-    status: bool = True
+class CustomerInformation(BaseModel):
+    full_name: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    father_name: Optional[str] = None
+    pan_number: Optional[str] = None  # Masked PAN only
     category: Optional[str] = None
-    crifLastChecked: Optional[datetime] = None
-    crifScore: Optional[int] = Field(default=None, ge=300, le=900)
-    creditBureauPath: Optional[str] = None
-    analyiseReportPath: Optional[str] = None
-    html_content: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    gender: Optional[str] = None
+    mobile: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
 
+
+# -----------------------------------------
+# 2. Credit Score
+# -----------------------------------------
+
+class CreditScoreFactor(BaseModel):
+    factor: str
+    description: str
+    impact: Literal["POSITIVE", "NEGATIVE", "NEUTRAL"]
+
+
+class CreditScoreSummary(BaseModel):
+    score_name: str = "Sleek AI Simulated Score"
+    score: int = Field(ge=300, le=900)
+    score_range: str = "300-900"
+    risk_category: Literal[
+        "LOW", "MEDIUM", "HIGH"
+    ]
+    trend: str
+    factors: List[CreditScoreFactor] = Field(default_factory=list)
+
+
+# -----------------------------------------
+# 3. Payment History
+# -----------------------------------------
+
+class PaymentHistoryMonth(BaseModel):
+    month: str
+    due_amount: float
+    paid_amount: float
+    days_past_due: int = Field(ge=0)
+    payment_status: Literal[
+        "PAID",
+        "PARTIALLY_PAID",
+        "OVERDUE",
+        "NOT_DUE"
+    ]
+
+
+# -----------------------------------------
+# 4. Loan Account
+# -----------------------------------------
+
+class LoanAccount(BaseModel):
+    account_number: str
+    institution_name: str
+    loan_type: Literal[
+        "HOME_LOAN",
+        "PERSONAL_LOAN",
+        "TWO_WHEELER_LOAN",
+        "CAR_LOAN",
+        "BUSINESS_LOAN",
+        "OTHER"
+    ]
+
+    ownership_type: str
+    account_status: Literal[
+        "ACTIVE", "CLOSED", "OVERDUE"
+    ]
+
+    opened_date: Optional[str] = None
+    sanctioned_amount: float
+    current_balance: float
+    installment_amount: float
+    repayment_frequency: str
+
+    overdue_amount: float = 0
+    written_off_amount: float = 0
+
+    asset_classification: str
+    collateral: Optional[str] = None
+
+    payment_history: List[PaymentHistoryMonth] = Field(
+        default_factory=list
+    )
+
+
+# -----------------------------------------
+# 5. Account Summary
+# -----------------------------------------
+
+class AccountSummary(BaseModel):
+    total_accounts: int
+    active_accounts: int
+    closed_accounts: int
+    overdue_accounts: int
+
+    total_sanctioned_amount: float
+    total_outstanding_balance: float
+    total_overdue_amount: float
+
+
+# -----------------------------------------
+# 6. Credit Enquiries
+# -----------------------------------------
+
+class CreditEnquiry(BaseModel):
+    enquiry_date: str
+    institution_name: str
+    credit_type: str
+    enquiry_amount: float
+
+
+# -----------------------------------------
+# 7. Employment Information
+# -----------------------------------------
+
+class EmploymentInformation(BaseModel):
+    employer_name: Optional[str] = None
+    occupation_type: Optional[str] = None
+    monthly_income: Optional[float] = None
+    reported_date: Optional[str] = None
+
+
+# -----------------------------------------
+# 8. Personal Information Variations
+# -----------------------------------------
+
+class InformationVariation(BaseModel):
+    variation_type: str
+    recorded_value: str
+    source: str
+
+
+# -----------------------------------------
+# 9. Demo Credit Report
+# -----------------------------------------
+
+class CrifDummyReportResult(BaseModel):
+
+    generation_status: Literal[
+        "READY", "HUMAN_REVIEW"
+    ]
+
+    report_id: str
+    generated_at: datetime
+
+    # Explicit classification
+    report_type: Literal["DEMO_CREDIT_REPORT"] = (
+        "DEMO_CREDIT_REPORT"
+    )
+
+    data_classification: Literal["DEMO_DATA"] = "DEMO_DATA"
+
+    customer: CustomerInformation
+
+    credit_score: Optional[CreditScoreSummary] = None
+
+    account_summary: Optional[AccountSummary] = None
+
+    loan_accounts: List[LoanAccount] = Field(
+        default_factory=list
+    )
+
+    credit_enquiries: List[CreditEnquiry] = Field(
+        default_factory=list
+    )
+
+    employment: Optional[EmploymentInformation] = None
+
+    information_variations: List[InformationVariation] = Field(
+        default_factory=list
+    )
+
+    disclaimer: str = (
+        "This is a simulated credit report generated by "
+        "Sleek AI for demonstration and testing purposes only. "
+        "It is not an official credit bureau report. "
+        "All financial information is fictional DEMO DATA."
+    )
+
+
+# -----------------------------------------
+# 10. Agent
+# -----------------------------------------
 
 crif_dummy_report_agent = Agent(
     name="crif_dummy_report_generator",
-    role="Simulated CRIF credit report generation specialist",
+
+    role="Simulated credit report JSON generation specialist",
+
     model=Gemini(id=GEMINI_MODEL),
 
     instructions=[
         "You are Sleek AI's simulated credit report generator.",
 
-        "Your task is to generate a professional HTML-based "
-        "DUMMY credit report for demonstration purposes.",
+        "OBJECTIVE:",
+        "Generate a complete structured JSON demo credit report.",
 
-        "IMPORTANT REPORT DISCLAIMER:",
-        "- This is a simulated demonstration report.",
-        "- Never claim that the report was fetched from CRIF.",
-        "- Never represent simulated information as actual bureau data.",
-        "- Display a prominent SIMULATED REPORT / DEMO watermark.",
-        "- Clearly label all generated financial information as illustrative.",
+        "IMPORTANT RULES:",
+        "- This is NOT an actual CRIF report.",
+        "- Never claim to access any credit bureau.",
+        "- Never use CRIF branding or official identifiers.",
+        "- Use Sleek AI simulated credit report terminology.",
+        "- All generated financial information must be fictional.",
+        "- Never represent demo information as real customer data.",
 
         "CUSTOMER INFORMATION:",
-        "- Use only the supplied customer identity details.",
-        "- Never invent PAN, name, or father's name.",
-        "- Do not expose the complete PAN in the HTML report.",
-        "- Mask PAN in HTML, for example ABCDE****F.",
-        "- If PAN or customer identity is missing, return HUMAN_REVIEW.",
+        "- Use only customer information supplied in the input.",
+        "- Never invent DOB, gender, mobile, email, income or address.",
+        "- Use null for unavailable personal information.",
+        "- Mask PAN before returning it.",
+        "- Never return complete PAN in the output.",
+        "- Never claim that PAN or Aadhaar is verified.",
 
-        "DUMMY CREDIT DATA:",
-        "- Generate illustrative credit score between 300 and 900.",
-        "- Generate sample credit profile information.",
-        "- Include illustrative loan account summaries.",
-        "- Include sample payment history.",
-        "- Include illustrative credit utilization.",
-        "- Include sample credit enquiries.",
-        "- Clearly mark every generated financial metric as DEMO DATA.",
-        "- Never imply that generated information is the customer's "
-        "actual credit history.",
+        "DEMO FINANCIAL DATA:",
+        "- Generate a simulated credit score between 300 and 900.",
+        "- Use the name Sleek AI Simulated Score.",
+        "- Generate fictional loan accounts.",
+        "- Include Home Loan, Personal Loan and Two-Wheeler Loan "
+        "where appropriate.",
+        "- Generate exactly 24 monthly payment history entries "
+        "for every generated loan account.",
+        "- Generate monthly due amount, paid amount and DPD.",
+        "- Generate fictional credit enquiries.",
+        "- Generate fictional employment and collateral information.",
+        "- All financial data must be classified as DEMO_DATA.",
+        "- Keep account balances, overdue amounts and totals consistent.",
+        "- Total outstanding must equal the sum of account balances.",
+        "- Account counts must match the generated loan accounts.",
+        "- Do not generate negative monetary values.",
+        "- Do not generate actual financial history.",
 
-        "HTML REPORT REQUIREMENTS:",
-        "- Generate complete, valid HTML5 content.",
-        "- Use professional financial dashboard styling.",
-        "- Use inline CSS only.",
-        "- Do not include JavaScript.",
-        "- Do not use external CSS, images, or fonts.",
-        "- Make the report responsive and printable.",
-        "- Include a header with Sleek AI branding.",
-        "- Include customer profile information.",
-        "- Include a prominent simulated credit score section.",
-        "- Include credit profile summary.",
-        "- Include account summary table.",
-        "- Include payment history summary.",
-        "- Include credit utilization section.",
-        "- Include recent enquiries section.",
-        "- Include recommendations for improving credit health.",
-        "- Include a prominent disclaimer at the bottom.",
+        "REPORT STATUS:",
+        "- READY when the required identity input is available.",
+        "- HUMAN_REVIEW when PAN or required identity input is missing "
+        "or invalid.",
+        "- Do not generate a real credit verification result.",
 
-        "OUTPUT RULES:",
-        "- Return structured Pydantic output only.",
-        "- Return READY when the report can be generated.",
-        "- Return HUMAN_REVIEW when required identity information is missing.",
-        "- Set next_action to HUMAN_REVIEW otherwise.",
-        "- Set status to true for an active generated report.",
-        "- Set crifLastChecked to the current report generation date.",
-        "- Do not generate creditBureauPath or analyiseReportPath.",
-        "- Backend will populate report file paths.",
-        "- Put the complete HTML document inside html_content.",
-        "- Do not wrap HTML content in Markdown code fences."
+        "OUTPUT:",
+        "- Return structured Pydantic JSON only.",
+        "- Do not generate HTML.",
+        "- Do not generate Markdown.",
+        "- Do not include code fences.",
+        "- Populate all applicable report sections.",
+        "- Use null for unavailable customer information.",
+        "- Never generate file paths."
     ],
 
     response_model=CrifDummyReportResult,
+
     markdown=False,
+
     show_tool_calls=False,
 )

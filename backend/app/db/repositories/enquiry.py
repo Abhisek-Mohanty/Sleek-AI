@@ -141,16 +141,20 @@ class EnquiryRepository(BaseRepository):
                         message = "Please provide valid PAN."
                     ).send()
             # oEnquiry = self.mapDataToModel(oEnquiry,payload)
-            oReport = crifReport.crif_dummy_report_agent.run({
-                                                                "panNumber": pan,
-                                                                "firstName": oEnquiry.firstName,
-                                                                "lastName": oEnquiry.lastName,
-                                                                "fullName": oEnquiry.firstName + " "+ oEnquiry.lastName,
-                                                                "fatherName": "Sample Father",
-                                                                "category": "INDIVIDUAL"
-                                                            })
+            customer_Data = {
+                            "panNumber": pan,
+                            "firstName": oEnquiry.firstName,
+                            "lastName": oEnquiry.lastName,
+                            "fullName": oEnquiry.firstName + " "+ oEnquiry.lastName,
+                            "fatherName": "Sample Father",
+                            "category": "INDIVIDUAL"
+                        }
+            oReport = crifReport.crif_dummy_report_agent.run(json.dumps(customer_Data))
             print("\n\n\n\n\n\n\n\n",oReport)
-            
+            result = oReport.content
+            print("\n\n\n\n\n\n\n\n",result)
+            print("\n\n\n\n\n\n\n\n",result.crifScore)
+            print("\n\n\n\n\n\n\n\n",result.html_content)
             
 
         except HTTPException as error:
