@@ -207,4 +207,42 @@ def generate_consent_url(enquiry: dict, origin: str) -> str:
     }
 
     return f"{origin.rstrip('/')}/consent?{urlencode(params)}"
+
+def format_currency(value) -> str:
+        if value is None:
+            return "-"
+        if value == 0:
+            return "₹0"
+        
+        val_int = int(round(value))
+        s = str(val_int)
+        if len(s) <= 3:
+            return f"₹{s}"
+        
+        last_three = s[-3:]
+        remaining = s[:-3]
+        parts = []
+        while remaining:
+            parts.insert(0, remaining[-2:])
+            remaining = remaining[:-2]
+        return f"₹{','.join(parts)},{last_three}"
+
+def to_dict(data):
+    # If it is already a Pydantic model instance (v2)
+    if hasattr(data, "model_dump"):
+        return data.model_dump()
+    
+    # If it is a Pydantic v1 model instance
+    if hasattr(data, "dict"):
+        return data.dict()
+    
+    # If it is a JSON string/bytes
+    if isinstance(data, (str, bytes, bytearray)):
+        return json.loads(data)
+    
+    # If it is already a dictionary
+    if isinstance(data, dict):
+        return data
+
+    raise TypeError(f"Unsupported data type for report conversion: {type(data)}")
     
