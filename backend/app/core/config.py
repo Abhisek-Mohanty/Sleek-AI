@@ -42,4 +42,10 @@ GEMINI_MODEL:str   = config("GEMINI_MODEL",cast=str,default="")
 
 SERVER_DEFAULT_OFFSET:str = config("SERVER_DEFAULT_OFFSET",cast=str,default="")
 
+SUPABASE_S3_ACCESS_KEY_ID:str = config("SUPABASE_S3_ACCESS_KEY_ID",cast=str,default="")
+SUPABASE_S3_SECRET_ACCESS_KEY:str = config("SUPABASE_S3_SECRET_ACCESS_KEY", cast=str,default="")
+SUPABASE_S3_BUCKET_NAME:str = config("SUPABASE_S3_BUCKET_NAME",cast=str,default="")
+SUPABASE_S3_BUCKET_REGION:str = config("SUPABASE_S3_BUCKET_REGION",cast=str,default="")
+SUPABASE_S3_BUCKET_URL:str = config("SUPABASE_S3_BUCKET_URL",cast=str,default="")
+
 

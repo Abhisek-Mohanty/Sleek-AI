@@ -1,12 +1,21 @@
 import io
 import secrets
 from typing import Any
+import boto3
+from botocore.client import Config as BotoConfig
 from sqlalchemy import or_
 from starlette.exceptions import HTTPException
 from sqlalchemy.orm import load_only, contains_eager, joinedload
 import re
 
 from app.api.response.http_response import SendErrorResponse, SendExportResponse, SendSuccessResponse
+from app.core.config import (
+    SUPABASE_S3_ACCESS_KEY_ID,
+    SUPABASE_S3_SECRET_ACCESS_KEY,
+    SUPABASE_S3_BUCKET_NAME,
+    SUPABASE_S3_BUCKET_REGION,
+    SUPABASE_S3_BUCKET_URL,
+)
 
 from app.resources.helper.common import *
 from app.db.repositories.base import BaseRepository
@@ -131,34 +140,94 @@ class EnquiryRepository(BaseRepository):
             raise error
 
 
+    def _upload_html_to_supabase_s3(self, html_content: str, object_key: str) -> dict:
+        if not all([
+            SUPABASE_S3_ACCESS_KEY_ID,
+            SUPABASE_S3_SECRET_ACCESS_KEY,
+            SUPABASE_S3_BUCKET_NAME,
+            SUPABASE_S3_BUCKET_URL,
+        ]):
+            raise ValueError("Supabase S3 configuration is incomplete.")
+
+        html_bytes = html_content.encode("utf-8")
+
+        s3_client = boto3.client(
+            "s3",
+            endpoint_url=SUPABASE_S3_BUCKET_URL,
+            region_name=SUPABASE_S3_BUCKET_REGION or None,
+            aws_access_key_id=SUPABASE_S3_ACCESS_KEY_ID,
+            aws_secret_access_key=SUPABASE_S3_SECRET_ACCESS_KEY,
+            config=BotoConfig(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+            ),
+        )
+
+        s3_client.put_object(
+            Bucket=SUPABASE_S3_BUCKET_NAME,
+            Key=object_key,
+            Body=html_bytes,
+            ContentType="text/html; charset=utf-8",
+        )
+
+        presigned_url = s3_client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": SUPABASE_S3_BUCKET_NAME, "Key": object_key},
+            ExpiresIn=3600,
+        )
+
+        return {
+            "bucket": SUPABASE_S3_BUCKET_NAME,
+            "region": SUPABASE_S3_BUCKET_REGION,
+            "key": object_key,
+            "fileUrl": f"{SUPABASE_S3_BUCKET_URL.rstrip('/')}/{SUPABASE_S3_BUCKET_NAME}/{object_key}",
+            "presignedUrl": presigned_url,
+            "fileSizeBytes": len(html_bytes),
+        }
+
     async def collectPan(self, payload, id ):
         try:
             oEnquiry = self.db_session.query(Enquiry).filter(Enquiry.id == id).first()
             self.notFound(oEnquiry)
             pan = getAttr(payload,"pan")
-            if not pan and not bool(re.fullmatch(r"^[A-Z]{3}[PCHABFLJGT][A-Z][0-9]{4}[A-Z]$", pan)):
+            if isinstance(pan, str):
+                pan = pan.strip().upper()
+            if not pan or not bool(re.fullmatch(r"^[A-Z]{3}[PCHABFLJGT][A-Z][0-9]{4}[A-Z]$", pan)):
                 return SendErrorResponse(
                         message = "Please provide valid PAN."
                     ).send()
-            # oEnquiry = self.mapDataToModel(oEnquiry,payload)
+            full_name = f"{oEnquiry.firstName or ''} {oEnquiry.lastName or ''}".strip() or "Customer"
             customer_Data = {
                             "panNumber": pan,
                             "firstName": oEnquiry.firstName,
                             "lastName": oEnquiry.lastName,
-                            "fullName": oEnquiry.firstName + " "+ oEnquiry.lastName,
+                            "fullName": full_name,
                             "fatherName": "Sample Father",
                             "category": "INDIVIDUAL"
                         }
             oReport = crifReport.crif_dummy_report_agent.run(json.dumps(customer_Data))
-            print("\n\n\n\n\n\n\n\n",oReport)
             result = oReport.content
             report_dict = to_dict(result)
-            print("\n\n\n\n\n\n\n\n",result)
             htmlContent = self.render_html_report(report_dict)
-            print("\n\n\n\n\n\n\n\n",htmlContent)
-            # print("\n\n\n\n\n\n\n\n",result.html_content)
+
+            timestamp = Moment().now.strftime("%Y%m%d%H%M%S")
+            object_key = f"crif-reports/{oEnquiry.enquiryNumber or oEnquiry.id}_{pan}_{timestamp}.html"
+            upload_info = self._upload_html_to_supabase_s3(htmlContent, object_key)
+
+            return SendSuccessResponse(
+                message="Credit report HTML generated and uploaded to Supabase S3.",
+                data={
+                    "enquiryId": oEnquiry.id,
+                    "panNumber": pan,
+                    **upload_info,
+                },
+            ).send()
         except HTTPException as error:
             raise error
+        except Exception as error:
+            return SendErrorResponse(
+                message=f"Failed to generate or upload CRIF HTML report: {str(error)}"
+            ).send()
 
 
     def render_html_report(self,data) -> str:
