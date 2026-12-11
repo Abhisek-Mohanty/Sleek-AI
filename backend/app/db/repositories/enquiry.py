@@ -191,118 +191,111 @@ class EnquiryRepository(BaseRepository):
             "fileSizeBytes": len(html_bytes),
         }
 
-    def _send_final_report_email(
-        self,
-        oEnquiry,
-        pan: str,
-        report_dict: dict,
-        html_content: str,
-        file_name: str,
-    ) -> dict:
-        if not MSG91:
-            raise ValueError("MSG91 API key is not configured.")
-
-        recipient_name = f"{oEnquiry.firstName or ''} {oEnquiry.lastName or ''}".strip() or "Customer"
-        recipient_email = "abhisek.course@gmail.com"
-
-        score_info = report_dict.get("credit_score", {}) or {}
-        crif_score = score_info.get("score")
-        acct_summary = report_dict.get("account_summary", {}) or {}
-        accounts = report_dict.get("account_information", []) or []
-
-        active_loan_count = acct_summary.get("active_accounts")
-        if active_loan_count is None:
-            active_loan_count = sum(1 for acc in accounts if acc.get("account_status") == "ACTIVE")
-
-        total_active_emi = sum(
-            (acc.get("installment_amount") or 0)
-            for acc in accounts
-            if acc.get("account_status") == "ACTIVE" and acc.get("installment_amount")
-        )
-        estimate_emi_saving = (
-            format_currency(round(total_active_emi * 0.15)) if total_active_emi > 0 else "₹0"
-        )
-
-        html_b64 = base64.b64encode(html_content.encode("utf-8")).decode("ascii")
-
-        url = "https://control.msg91.com/api/v5/email/send"
-        headers = {
-            "accept": "application/json",
-            "authkey": MSG91,
-            "content-type": "application/json",
-        }
-
-        email_payload = {
-            "recipients": [
-                {
-                    "to": [
-                        {
-                            "name": recipient_name,
-                            "email": recipient_email,
-                        }
-                    ],
-                    "variables": {
-                        "customerName": recipient_name,
-                        "panLastFourdigit": pan[-4:],
-                        "fileName": file_name,
-                        "crifscore": str(crif_score) if crif_score is not None else "",
-                        "estimateEMISaving": estimate_emi_saving,
-                        "activeLoanCount": str(active_loan_count),
-                    },
-                }
-            ],
-            "from": {
-                "name": "Sleek AI",
-                "email": "info@08w1b4.mailer91.com",
-            },
-            "domain": "08w1b4.mailer91.com",
-            "attachments": [
-                {
-                    "file": f"data:text/html;base64,{html_b64}",
-                    "fileName": file_name,
-                }
-            ],
-            "template_id": "final_Report",
-        }
-
-        response = requests.post(url, json=email_payload, headers=headers, timeout=15)
+    def _send_final_report_email(self,oEnquiry,pan: str,report_dict: dict,html_content: str,file_name: str,) -> dict:
         try:
-            mail_result = response.json()
-        except ValueError:
-            mail_result = {"status": "error", "raw": response.text}
+            recipient_name = f"{oEnquiry.firstName or ''} {oEnquiry.lastName or ''}".strip() or "Customer"
+            recipient_email = "abhisek.course@gmail.com"
 
-        is_success = response.ok and mail_result.get("status") == "success"
+            score_info = report_dict.get("credit_score", {}) or {}
+            crif_score = score_info.get("score")
+            acct_summary = report_dict.get("account_summary", {}) or {}
+            accounts = report_dict.get("account_information", []) or []
 
-        log_payload = {
-            "to": recipient_email,
-            "template_id": "final_Report",
-            "variables": email_payload["recipients"][0]["variables"],
-            "fileName": file_name,
-            "response": mail_result,
-        }
-        now = Moment().now
-        oCommunication = CommunicationLog(
-            enquiryId=oEnquiry.id,
-            communicationType=COMMUNICATION_TYPE.WELCOME_INITIAL.value,
-            message=json.dumps(log_payload),
-            status=STATUS.SUCCESS.value if is_success else STATUS.FAILED.value,
-            updatedAt=now,
-            createdAt=now,
-        )
-        self.save(oCommunication)
+            active_loan_count = acct_summary.get("active_accounts")
+            if active_loan_count is None:
+                active_loan_count = sum(1 for acc in accounts if acc.get("account_status") == "ACTIVE")
 
-        if is_success:
-            oEnquiry.status = ENQUIRY_STATUS.CRIF_RECEIVED.value
-            oEnquiry.updatedAt = now
+            total_active_emi = sum(
+                (acc.get("installment_amount") or 0)
+                for acc in accounts
+                if acc.get("account_status") == "ACTIVE" and acc.get("installment_amount")
+            )
+            estimate_emi_saving = (
+                format_currency(round(total_active_emi * 0.15)) if total_active_emi > 0 else "₹0"
+            )
 
-        self.db_session.commit()
+            html_b64 = base64.b64encode(html_content.encode("utf-8")).decode("ascii")
 
-        return {
-            "emailSent": is_success,
-            "recipientEmail": recipient_email,
-            "variables": email_payload["recipients"][0]["variables"],
-            "mailResponse": mail_result,
-        }
+            url = "https://control.msg91.com/api/v5/email/send"
+            headers = {
+                "accept": "application/json",
+                "authkey": MSG91,
+                "content-type": "application/json",
+            }
+
+            email_payload = {
+                "recipients": [
+                    {
+                        "to": [
+                            {
+                                "name": recipient_name,
+                                "email": recipient_email,
+                            }
+                        ],
+                        "variables": {
+                            "customerName": recipient_name,
+                            "panLastFourdigit": pan[-4:],
+                            "fileName": file_name,
+                            "crifscore": str(crif_score) if crif_score is not None else "",
+                            "estimateEMISaving": estimate_emi_saving,
+                            "activeLoanCount": str(active_loan_count),
+                        },
+                    }
+                ],
+                "from": {
+                    "name": "Sleek AI",
+                    "email": "info@08w1b4.mailer91.com",
+                },
+                "domain": "08w1b4.mailer91.com",
+                "attachments": [
+                    {
+                        "file": f"data:text/html;base64,{html_b64}",
+                        "fileName": file_name,
+                    }
+                ],
+                "template_id": "final_Report",
+            }
+
+            response = requests.post(url, json=email_payload, headers=headers, timeout=15)
+            try:
+                mail_result = response.json()
+            except ValueError:
+                mail_result = {"status": "error", "raw": response.text}
+
+            is_success = response.ok and mail_result.get("status") == "success"
+
+            log_payload = {
+                "to": recipient_email,
+                "template_id": "final_Report",
+                "variables": email_payload["recipients"][0]["variables"],
+                "fileName": file_name,
+                "response": mail_result,
+            }
+            now = Moment().now
+            oCommunication = CommunicationLog(
+                enquiryId=oEnquiry.id,
+                communicationType=COMMUNICATION_TYPE.WELCOME_INITIAL.value,
+                message=json.dumps(log_payload),
+                status=STATUS.SUCCESS.value if is_success else STATUS.FAILED.value,
+                updatedAt=now,
+                createdAt=now,
+            )
+            self.save(oCommunication)
+
+            if is_success:
+                oEnquiry.status = ENQUIRY_STATUS.CRIF_RECEIVED.value
+                oEnquiry.updatedAt = now
+
+            self.db_session.commit()
+
+            return {
+                "emailSent": is_success,
+                "recipientEmail": recipient_email,
+                "variables": email_payload["recipients"][0]["variables"],
+                "mailResponse": mail_result,
+            }
+        except Exception as error:
+            raise error
 
     async def collectPan(self, payload, id ):
         try:
