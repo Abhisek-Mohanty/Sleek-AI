@@ -1,3 +1,4 @@
+import base64
 import io
 import secrets
 from typing import Any
@@ -10,6 +11,7 @@ import re
 
 from app.api.response.http_response import SendErrorResponse, SendExportResponse, SendSuccessResponse
 from app.core.config import (
+    MSG91,
     SUPABASE_S3_ACCESS_KEY_ID,
     SUPABASE_S3_SECRET_ACCESS_KEY,
     SUPABASE_S3_BUCKET_NAME,
@@ -17,6 +19,7 @@ from app.core.config import (
     SUPABASE_S3_BUCKET_URL,
 )
 
+from app.resources.constant import COMMUNICATION_TYPE, ENQUIRY_STATUS, STATUS
 from app.resources.helper.common import *
 from app.db.repositories.base import BaseRepository
 from app.resources.helper.moment import Moment
@@ -25,6 +28,9 @@ from app.agents.manager import ManagerRepositories
 from app.agents.crifReport import crifReport
 
 from app.models.domain.db import *
+import requests
+
+
 
 class EnquiryRepository(BaseRepository):  
     async def getList(self, paggination=None, filter=None):
@@ -185,6 +191,119 @@ class EnquiryRepository(BaseRepository):
             "fileSizeBytes": len(html_bytes),
         }
 
+    def _send_final_report_email(
+        self,
+        oEnquiry,
+        pan: str,
+        report_dict: dict,
+        html_content: str,
+        file_name: str,
+    ) -> dict:
+        if not MSG91:
+            raise ValueError("MSG91 API key is not configured.")
+
+        recipient_name = f"{oEnquiry.firstName or ''} {oEnquiry.lastName or ''}".strip() or "Customer"
+        recipient_email = "abhisek.course@gmail.com"
+
+        score_info = report_dict.get("credit_score", {}) or {}
+        crif_score = score_info.get("score")
+        acct_summary = report_dict.get("account_summary", {}) or {}
+        accounts = report_dict.get("account_information", []) or []
+
+        active_loan_count = acct_summary.get("active_accounts")
+        if active_loan_count is None:
+            active_loan_count = sum(1 for acc in accounts if acc.get("account_status") == "ACTIVE")
+
+        total_active_emi = sum(
+            (acc.get("installment_amount") or 0)
+            for acc in accounts
+            if acc.get("account_status") == "ACTIVE" and acc.get("installment_amount")
+        )
+        estimate_emi_saving = (
+            format_currency(round(total_active_emi * 0.15)) if total_active_emi > 0 else "₹0"
+        )
+
+        html_b64 = base64.b64encode(html_content.encode("utf-8")).decode("ascii")
+
+        url = "https://control.msg91.com/api/v5/email/send"
+        headers = {
+            "accept": "application/json",
+            "authkey": MSG91,
+            "content-type": "application/json",
+        }
+
+        email_payload = {
+            "recipients": [
+                {
+                    "to": [
+                        {
+                            "name": recipient_name,
+                            "email": recipient_email,
+                        }
+                    ],
+                    "variables": {
+                        "customerName": recipient_name,
+                        "panLastFourdigit": pan[-4:],
+                        "fileName": file_name,
+                        "crifscore": str(crif_score) if crif_score is not None else "",
+                        "estimateEMISaving": estimate_emi_saving,
+                        "activeLoanCount": str(active_loan_count),
+                    },
+                }
+            ],
+            "from": {
+                "name": "Sleek AI",
+                "email": "info@08w1b4.mailer91.com",
+            },
+            "domain": "08w1b4.mailer91.com",
+            "attachments": [
+                {
+                    "file": f"data:text/html;base64,{html_b64}",
+                    "fileName": file_name,
+                }
+            ],
+            "template_id": "final_Report",
+        }
+
+        response = requests.post(url, json=email_payload, headers=headers, timeout=15)
+        try:
+            mail_result = response.json()
+        except ValueError:
+            mail_result = {"status": "error", "raw": response.text}
+
+        is_success = response.ok and mail_result.get("status") == "success"
+
+        log_payload = {
+            "to": recipient_email,
+            "template_id": "final_Report",
+            "variables": email_payload["recipients"][0]["variables"],
+            "fileName": file_name,
+            "response": mail_result,
+        }
+        now = Moment().now
+        oCommunication = CommunicationLog(
+            enquiryId=oEnquiry.id,
+            communicationType=COMMUNICATION_TYPE.WELCOME_INITIAL.value,
+            message=json.dumps(log_payload),
+            status=STATUS.SUCCESS.value if is_success else STATUS.FAILED.value,
+            updatedAt=now,
+            createdAt=now,
+        )
+        self.save(oCommunication)
+
+        if is_success:
+            oEnquiry.status = ENQUIRY_STATUS.CRIF_RECEIVED.value
+            oEnquiry.updatedAt = now
+
+        self.db_session.commit()
+
+        return {
+            "emailSent": is_success,
+            "recipientEmail": recipient_email,
+            "variables": email_payload["recipients"][0]["variables"],
+            "mailResponse": mail_result,
+        }
+
     async def collectPan(self, payload, id ):
         try:
             oEnquiry = self.db_session.query(Enquiry).filter(Enquiry.id == id).first()
@@ -211,15 +330,36 @@ class EnquiryRepository(BaseRepository):
             htmlContent = self.render_html_report(report_dict)
 
             timestamp = Moment().now.strftime("%Y%m%d%H%M%S")
-            object_key = f"crif-reports/{oEnquiry.enquiryNumber or oEnquiry.id}_{pan}_{timestamp}.html"
+            file_name = f"{oEnquiry.enquiryNumber or oEnquiry.id}_{pan}_{timestamp}.html"
+            object_key = f"crif-reports/{file_name}"
             upload_info = self._upload_html_to_supabase_s3(htmlContent, object_key)
 
+            email_info = self._send_final_report_email(
+                oEnquiry=oEnquiry,
+                pan=pan,
+                report_dict=report_dict,
+                html_content=htmlContent,
+                file_name=file_name,
+            )
+
+            if not email_info["emailSent"]:
+                return SendErrorResponse(
+                    message="Credit report uploaded to Supabase S3, but failed to send email to customer.",
+                    data={
+                        "enquiryId": oEnquiry.id,
+                        "panNumber": pan,
+                        **upload_info,
+                        **email_info,
+                    },
+                ).send()
+
             return SendSuccessResponse(
-                message="Credit report HTML generated and uploaded to Supabase S3.",
+                message="Credit report HTML generated, uploaded to Supabase S3, and emailed to customer.",
                 data={
                     "enquiryId": oEnquiry.id,
                     "panNumber": pan,
                     **upload_info,
+                    **email_info,
                 },
             ).send()
         except HTTPException as error:
